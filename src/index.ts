@@ -1,12 +1,15 @@
 import express from "express";
-import votifier from "votifier-send";
 import cors from "cors";
+import { read_request, send_vote, Outcome, VoteResult } from "./votifier";
 const app = express();
 
 app.use(express.json());
 app.use(cors());
 
-app.post("/", (req, res) => {
+// 400 when the key can't work with the server, 500 for anything else that failed, as before.
+const STATUS: Record<Outcome, number> = { ok: 200, bad_key: 400, refused: 500, timeout: 500, error: 500 };
+
+app.post("/", async (req, res) => {
   res.set({
     "Access-Control-Allow-Credentials": true,
     "Access-Control-Allow-Origin": "*",
@@ -15,27 +18,26 @@ app.post("/", (req, res) => {
       "X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version",
   });
   res.header("Access-Control-Allow-Origin", "*");
-  const { settings } = req.body as any;
-  settings.data.timestamp = new Date().getTime();
-  try {
-    votifier.send(settings, (err: any) => {
-      if (err) {
-        return res.status(500).json({
-          success: false,
-          message: "Something went wrong - Server could be offline",
-        });
-      }
-      return res
-        .status(200)
-        .json({ success: true, message: "Votifier signal forwarded" });
-    });
-  } catch (e) {
+  const vote = read_request(req.body, Date.now());
+  if (!vote)
     return res.status(400).json({
       success: false,
-      message: e,
-      friendly: "Data provided (public key or IP) could be invalid",
+      outcome: "error",
+      reason: "invalid_request",
+      message: "Send settings with a host and a port between 1 and 65535.",
     });
-  }
+  // Express 4 leaves a rejected handler hanging until the function times out, so answer every failure here.
+  const result = await send_vote(vote).catch(
+    (error: Error): VoteResult => ({
+      outcome: "error",
+      reason: "relay_error",
+      message: `The relay couldn't send the vote: ${error.message}`,
+      protocol: null,
+      greeting: null,
+      acknowledged: false,
+    }),
+  );
+  return res.status(STATUS[result.outcome]).json({ success: result.outcome === "ok", ...result });
 });
 
 app.get("/", (req, res) => {

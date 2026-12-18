@@ -8,7 +8,7 @@ const axios = require("axios");
 
 const data = {
   settings: {
-    key: "publicKey",
+    key: "publicKey", // or a NuVotifier token
     host: "votifier-host",
     port: 1234,
     data: {
